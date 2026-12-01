@@ -1,14 +1,182 @@
 /* eslint-disable no-prototype-builtins */
 import { Component, OnInit } from "@angular/core";
 import {
+  AbstractControl,
   FormBuilder,
   FormGroup,
-  FormControl,
   FormArray,
+  ValidationErrors,
+  ValidatorFn,
   Validators,
 } from "@angular/forms";
 import { MatSnackBar } from "@angular/material/snack-bar";
 import { AdminService } from "src/app/services/admin.service";
+
+const SERVER_CONFIG_SCHEMA: Record<string, any> = {
+  party_name: {
+    type: "string",
+    required: true,
+    description: "Name of your server in the public parties list.",
+  },
+  party_is_public: {
+    type: "boolean",
+    description: "Show party in the global public party list.",
+  },
+  password: {
+    type: "string",
+    nullable: true,
+    description: "Optional password required to join. Leave empty for no password.",
+  },
+  authenticate_clients: {
+    type: "boolean",
+    description: "Verify V2 account info via master server.",
+  },
+  admins: {
+    type: "array",
+    description: "V2 account IDs (a-XXX) of server admins.",
+  },
+  enable_default_kick_voting: {
+    type: "boolean",
+    description: "Enable default kick-voting system.",
+  },
+  allow_favorites: {
+    type: "boolean",
+    description: "Allow clients to save this server to favorites.",
+  },
+  allow_punch_grab: {
+    type: "boolean",
+    description: "Restore classic punch-grab behavior.",
+  },
+  legacy_spaz_physics: {
+    type: "boolean",
+    description: "Use legacy spaz physics (enables old bomb-jump trick).",
+  },
+  public_ipv4_address: {
+    type: "string",
+    nullable: true,
+    description: "Explicit public IPv4 address for the server list.",
+  },
+  public_ipv6_address: {
+    type: "string",
+    nullable: true,
+    description: "Explicit public IPv6 address (empty string disables IPv6).",
+  },
+  port: {
+    type: "integer",
+    required: true,
+    minimum: 1,
+    maximum: 65535,
+    description: "UDP port to host on (43210 is default for LAN tab).",
+  },
+  max_party_size: {
+    type: "integer",
+    required: true,
+    minimum: 1,
+    description: "Max client devices in the party.",
+  },
+  session_max_players_override: {
+    type: "integer",
+    nullable: true,
+    description: "Override session max players (below 0 removes limit).",
+  },
+  session_type: {
+    type: "string",
+    required: true,
+    choices: ["ffa", "teams", "coop"],
+    description: "Game session mode (ignored if playlist_code is set).",
+  },
+  playlist_code: {
+    type: "integer",
+    nullable: true,
+    description: "Numeric share code for a custom FFA or Teams playlist.",
+  },
+  playlist_shuffle: {
+    type: "boolean",
+    description: "Shuffle playlist games instead of playing in order.",
+  },
+  auto_balance_teams: {
+    type: "boolean",
+    description: "Keep team sizes equal in teams mode.",
+  },
+  coop_campaign: {
+    type: "string",
+    required: true,
+    description: "Campaign name used in co-op session mode.",
+  },
+  coop_level: {
+    type: "string",
+    required: true,
+    description: "Level name within the campaign for co-op mode.",
+  },
+  enable_telnet: {
+    type: "boolean",
+    description: "Legacy telnet option (disabled in modern builds).",
+  },
+  teams_series_length: {
+    type: "integer",
+    required: true,
+    minimum: 1,
+    description: "Series length in teams mode (e.g. 7 = best-of-7).",
+  },
+  ffa_series_length: {
+    type: "integer",
+    required: true,
+    minimum: 1,
+    description: "Points required to win in free-for-all mode.",
+  },
+  stats_url: {
+    type: "string",
+    nullable: true,
+    description: "Optional custom stats webpage URL shown in server browser.",
+  },
+  clean_exit_minutes: {
+    type: "number",
+    nullable: true,
+    minimum: 0,
+    description: "Gracefully restart subprocess after this many minutes.",
+  },
+  unclean_exit_minutes: {
+    type: "number",
+    nullable: true,
+    minimum: 0,
+    description: "Force-restart subprocess after this many minutes.",
+  },
+  idle_exit_minutes: {
+    type: "number",
+    nullable: true,
+    minimum: 0,
+    description: "Restart subprocess after this many idle minutes.",
+  },
+  show_tutorial: {
+    type: "boolean",
+    description: "Show tutorial at the beginning of games.",
+  },
+  enable_queue: {
+    type: "boolean",
+    description: "Enable player join queue.",
+  },
+  protocol_version: {
+    type: "integer",
+    nullable: true,
+    description: "Optional protocol version override.",
+  },
+  stress_test_players: {
+    type: "integer",
+    nullable: true,
+    minimum: 0,
+    description: "Internal stress-testing player count.",
+  },
+  player_rejoin_cooldown: {
+    type: "number",
+    required: true,
+    minimum: 0,
+    description: "Seconds players must wait before rejoining.",
+  },
+  dont_write_bytecode: {
+    type: "boolean",
+    description: "Disable writing Python .pyc bytecode files.",
+  },
+};
 
 @Component({
   selector: "app-server-config",
@@ -18,6 +186,7 @@ import { AdminService } from "src/app/services/admin.service";
 })
 export class ServerConfigComponent implements OnInit {
   formGroup: FormGroup = this.formBuilder.group({});
+  configSchema = SERVER_CONFIG_SCHEMA;
   isValid = true;
   modified = false;
   isLoading = true;
@@ -37,7 +206,7 @@ export class ServerConfigComponent implements OnInit {
     this.isLoading = true;
     this.adminService.getConfig().subscribe({
       next: (data) => {
-        this.formGroup = this.generateFormStructure(data);
+        this.formGroup = this.generateFormStructure(data, this.configSchema);
         this.isLoading = false;
         this.detectChanges();
       },
@@ -48,12 +217,16 @@ export class ServerConfigComponent implements OnInit {
     });
   }
 
-  generateFormStructure(data: any): FormGroup {
+  generateFormStructure(
+    data: any,
+    schemaProps: Record<string, any> = {}
+  ): FormGroup {
     const formGroup = this.formBuilder.group({});
 
     for (const key in data) {
       if (data.hasOwnProperty(key)) {
         const value = data[key];
+        const propSchema = schemaProps[key];
 
         if (Array.isArray(value)) {
           const formArray = this.formBuilder.array([]);
@@ -62,11 +235,14 @@ export class ServerConfigComponent implements OnInit {
           });
           formGroup.addControl(key, formArray);
         } else if (typeof value === "object" && value !== null) {
-          formGroup.addControl(key, this.generateFormStructure(value));
+          formGroup.addControl(
+            key,
+            this.generateFormStructure(value, propSchema?.properties || {})
+          );
         } else {
           formGroup.addControl(
             key,
-            this.formBuilder.control(value, this.getValidator(value))
+            this.formBuilder.control(value, this.getValidator(value, propSchema))
           );
         }
       }
@@ -74,16 +250,37 @@ export class ServerConfigComponent implements OnInit {
     return formGroup;
   }
 
-  getValidator(value: any) {
-    const type = typeof value;
-    switch (type) {
-      case "string":
-        return Validators.required;
-      case "number":
-        return Validators.pattern(/^\d+(\.\d+)?$/);
-      default:
-        return Validators.nullValidator;
+  getValidator(value: any, propSchema?: any): ValidatorFn[] {
+    const validators: ValidatorFn[] = [];
+    const choices = propSchema?.enum || propSchema?.choices;
+    if (Array.isArray(choices) && choices.length > 0) {
+      validators.push((control: AbstractControl): ValidationErrors | null => {
+        return choices.includes(control.value)
+          ? null
+          : { invalidChoice: { allowed: choices } };
+      });
     }
+
+    const isRequired = propSchema?.required === true && !propSchema?.nullable;
+    if (isRequired) {
+      validators.push(Validators.required);
+    }
+
+    const schemaType = propSchema?.type;
+    if (schemaType === "integer") {
+      validators.push(Validators.pattern(/^-?\d+$/));
+    } else if (schemaType === "number" || typeof value === "number") {
+      validators.push(Validators.pattern(/^-?\d+(\.\d+)?$/));
+    }
+
+    if (typeof propSchema?.minimum === "number") {
+      validators.push(Validators.min(propSchema.minimum));
+    }
+    if (typeof propSchema?.maximum === "number") {
+      validators.push(Validators.max(propSchema.maximum));
+    }
+
+    return validators;
   }
 
   detectChanges() {
@@ -137,8 +334,34 @@ export class ServerConfigComponent implements OnInit {
   }
 
   verifyConfig(config: any) {
-    if (config["team_colors"] && Array.isArray(config["team_colors"])) {
-      config["team_colors"] = config["team_colors"].map(
+    const sanitized: any = { ...config };
+
+    for (const key of Object.keys(this.configSchema)) {
+      const prop = this.configSchema[key];
+      if (!prop?.nullable || !(key in sanitized)) continue;
+
+      const val = sanitized[key];
+      if (val === "" || val === undefined) {
+        // public_ipv6_address uses "" to explicitly disable IPv6; others use null
+        sanitized[key] = key === "public_ipv6_address" ? "" : null;
+      } else if (
+        val !== null &&
+        (prop.type === "integer" || prop.type === "number") &&
+        typeof val === "string"
+      ) {
+        const num = Number(val);
+        if (!isNaN(num)) {
+          sanitized[key] = num;
+        }
+      }
+    }
+
+    if (sanitized["log_levels"] === "") {
+      sanitized["log_levels"] = null;
+    }
+
+    if (sanitized["team_colors"] && Array.isArray(sanitized["team_colors"])) {
+      sanitized["team_colors"] = sanitized["team_colors"].map(
         (teamCol: string | string[] | number[]) => {
           return typeof teamCol === "string"
             ? this.getSafeColor(teamCol.split(","))
@@ -146,7 +369,7 @@ export class ServerConfigComponent implements OnInit {
         }
       );
     }
-    return config;
+    return sanitized;
   }
 
   getSafeColor(list: number[] | string[]) {

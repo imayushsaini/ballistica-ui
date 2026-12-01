@@ -36,11 +36,21 @@ export class AppComponent implements OnInit {
         }
 
         const params = this.route.snapshot.queryParams;
-        const host = params['host'];
-        if (host) {
-          this.hostManager.addNewHost(host);
-          if (host !== this.hostManager.getSelectedHost()) {
-            this.hostManager.switchHost(host);
+        const rawHost = params['host'] ? String(params['host']).trim() : '';
+        const rawPort = params['port'] ? String(params['port']).trim() : '';
+        if (rawHost) {
+          let targetHost = rawHost.replace(/\/+$/, '');
+          if (rawPort) {
+            const hasPort = targetHost.startsWith('[')
+              ? /\]:\d+$/.test(targetHost)
+              : /:\d+$/.test(targetHost.replace(/^https?:\/\//, ''));
+            if (!hasPort) {
+              targetHost = `${targetHost}:${rawPort}`;
+            }
+          }
+          this.hostManager.addNewHost(targetHost);
+          if (targetHost !== this.hostManager.getSelectedHost()) {
+            this.hostManager.switchHost(targetHost);
           }
         } else {
           // if host is default, show dialog to add new server

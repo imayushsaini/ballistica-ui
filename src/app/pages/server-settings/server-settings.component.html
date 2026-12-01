@@ -25,7 +25,10 @@
   <!-- Settings Form Container -->
   <div class="glass-card settings-form-card" *ngIf="!isLoading">
     <form class="dynamic-settings-form">
-      <app-reactive-form [formGroup]="formGroup"></app-reactive-form>
+      <app-reactive-form
+        [formGroup]="formGroup"
+        [schema]="schemaProperties"
+      ></app-reactive-form>
     </form>
   </div>
 

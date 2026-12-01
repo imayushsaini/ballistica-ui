@@ -14,8 +14,14 @@
         </div>
 
         <div class="nested-group-body" *ngIf="isExpended(controlName)" [@slide]>
+          <p class="group-description" *ngIf="getDescription(controlName)">
+            {{ getDescription(controlName) }}
+          </p>
           <!-- Recursive rendering -->
-          <app-reactive-form [formGroup]="$any(formGroup.get(controlName))"></app-reactive-form>
+          <app-reactive-form
+            [formGroup]="$any(formGroup.get(controlName))"
+            [schema]="getChildSchema(controlName)"
+          ></app-reactive-form>
         </div>
       </div>
 
@@ -46,8 +52,21 @@
         <mat-form-field appearance="fill" class="full-width">
           <mat-label>{{ controlName }}</mat-label>
 
+          <!-- Enum / Choices Dropdown -->
+          <mat-select
+            [formControlName]="controlName"
+            *ngIf="getChoices(controlName) as choices"
+          >
+            <mat-option *ngFor="let choice of choices" [value]="choice">
+              {{ choice }}
+            </mat-option>
+          </mat-select>
+
           <!-- Boolean Dropdown -->
-          <mat-select [formControlName]="controlName" *ngIf="valueTypeBoolean($any(formGroup.get(controlName)))">
+          <mat-select
+            [formControlName]="controlName"
+            *ngIf="!getChoices(controlName) && valueTypeBoolean($any(formGroup.get(controlName)), controlName)"
+          >
             <mat-option [value]="true">
               <span class="opt-true">True / Enabled</span>
             </mat-option>
@@ -60,8 +79,11 @@
           <input
             matInput
             [formControlName]="controlName"
-            *ngIf="!valueTypeBoolean($any(formGroup.get(controlName))) && valueTypeNumber($any(formGroup.get(controlName)))"
+            *ngIf="!getChoices(controlName) && !valueTypeBoolean($any(formGroup.get(controlName)), controlName) && valueTypeNumber($any(formGroup.get(controlName)), controlName)"
             type="number"
+            [attr.min]="getMin(controlName)"
+            [attr.max]="getMax(controlName)"
+            [attr.step]="getStep(controlName)"
             appNumberValueAccessor
           />
 
@@ -69,11 +91,15 @@
           <input
             matInput
             [formControlName]="controlName"
-            *ngIf="!valueTypeBoolean($any(formGroup.get(controlName))) && !valueTypeNumber($any(formGroup.get(controlName)))"
+            *ngIf="!getChoices(controlName) && !valueTypeBoolean($any(formGroup.get(controlName)), controlName) && !valueTypeNumber($any(formGroup.get(controlName)), controlName)"
           />
 
+          <mat-hint *ngIf="getHintText(controlName)">
+            {{ getHintText(controlName) }}
+          </mat-hint>
+
           <mat-error *ngIf="hasError($any(formGroup.get(controlName)))">
-            Invalid input format
+            {{ getErrorMessage($any(formGroup.get(controlName))) }}
           </mat-error>
         </mat-form-field>
       </div>

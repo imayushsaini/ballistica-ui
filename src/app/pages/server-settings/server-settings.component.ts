@@ -2,13 +2,17 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Component, OnInit } from "@angular/core";
 import {
+  AbstractControl,
   FormArray,
   FormBuilder,
-  FormControl,
   FormGroup,
+  ValidationErrors,
+  ValidatorFn,
   Validators,
 } from "@angular/forms";
 import { MatSnackBar } from "@angular/material/snack-bar";
+import { forkJoin, of } from "rxjs";
+import { catchError } from "rxjs/operators";
 import { AdminService } from "src/app/services/admin.service";
 
 @Component({
@@ -21,6 +25,7 @@ export class ServerSettingsComponent implements OnInit {
   isLoading = true;
   isSaving = false;
   formGroup: FormGroup = this.formBuilder.group({});
+  schemaProperties: Record<string, any> = {};
   isValid = true;
   modified = false;
 
@@ -36,10 +41,14 @@ export class ServerSettingsComponent implements OnInit {
 
   loadSettings() {
     this.isLoading = true;
-    this.adminService.getSettings().subscribe({
-      next: (data) => {
+    forkJoin({
+      settings: this.adminService.getSettings(),
+      schema: this.adminService.getSettingsSchema().pipe(catchError(() => of(null))),
+    }).subscribe({
+      next: ({ settings, schema }) => {
         this.isLoading = false;
-        this.formGroup = this.generateFormStructure(data);
+        this.schemaProperties = schema?.properties || {};
+        this.formGroup = this.generateFormStructure(settings, this.schemaProperties);
         this.detectChanges();
       },
       error: (err) => {
@@ -49,12 +58,16 @@ export class ServerSettingsComponent implements OnInit {
     });
   }
 
-  generateFormStructure(data: any): FormGroup {
+  generateFormStructure(
+    data: any,
+    schemaProps: Record<string, any> = {}
+  ): FormGroup {
     const formGroup = this.formBuilder.group({});
 
     for (const key in data) {
       if (data.hasOwnProperty(key)) {
         const value = data[key];
+        const propSchema = schemaProps[key];
 
         if (Array.isArray(value)) {
           const formArray = this.formBuilder.array([]);
@@ -63,11 +76,14 @@ export class ServerSettingsComponent implements OnInit {
           });
           formGroup.addControl(key, formArray);
         } else if (typeof value === "object" && value !== null) {
-          formGroup.addControl(key, this.generateFormStructure(value));
+          formGroup.addControl(
+            key,
+            this.generateFormStructure(value, propSchema?.properties || {})
+          );
         } else {
           formGroup.addControl(
             key,
-            this.formBuilder.control(value, this.getValidator(value))
+            this.formBuilder.control(value, this.getValidator(value, propSchema))
           );
         }
       }
@@ -75,16 +91,35 @@ export class ServerSettingsComponent implements OnInit {
     return formGroup;
   }
 
-  getValidator(value: any) {
-    const type = typeof value;
-    switch (type) {
-      case "string":
-        return Validators.required;
-      case "number":
-        return Validators.pattern(/^\d+(\.\d+)?$/);
-      default:
-        return Validators.nullValidator;
+  getValidator(value: any, propSchema?: any): ValidatorFn[] {
+    const validators: ValidatorFn[] = [];
+    const choices = propSchema?.enum || propSchema?.choices;
+    if (Array.isArray(choices) && choices.length > 0) {
+      validators.push((control: AbstractControl): ValidationErrors | null => {
+        return choices.includes(control.value)
+          ? null
+          : { invalidChoice: { allowed: choices } };
+      });
     }
+
+    const schemaType = propSchema?.type;
+    if (schemaType === "integer") {
+      validators.push(Validators.required, Validators.pattern(/^-?\d+$/));
+    } else if (schemaType === "number" || typeof value === "number") {
+      validators.push(
+        Validators.required,
+        Validators.pattern(/^-?\d+(\.\d+)?$/)
+      );
+    }
+
+    if (typeof propSchema?.minimum === "number") {
+      validators.push(Validators.min(propSchema.minimum));
+    }
+    if (typeof propSchema?.maximum === "number") {
+      validators.push(Validators.max(propSchema.maximum));
+    }
+
+    return validators;
   }
 
   detectChanges() {
@@ -127,7 +162,8 @@ export class ServerSettingsComponent implements OnInit {
       error: (err) => {
         this.isSaving = false;
         this.snackBar.open(
-          "Failed to update settings: " + (err?.error?.message || err?.message),
+          "Failed to update settings: " +
+            (err?.error?.error || err?.error?.message || err?.message),
           "OK",
           { duration: 4000 }
         );

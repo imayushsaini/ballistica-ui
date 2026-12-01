@@ -24,6 +24,11 @@ export class AdminService {
       `${this.hostManager.getHostUrl()}/api/server-settings`
     );
   }
+  getSettingsSchema(): Observable<any> {
+    return this.http.get(
+      `${this.hostManager.getHostUrl()}/api/server-settings/schema`
+    );
+  }
   updateSettings(settings: any) {
     return this.http.post(
       `${this.hostManager.getHostUrl()}/api/server-settings`,
